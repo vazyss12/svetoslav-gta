@@ -78,14 +78,49 @@ var _cone_xf: Array[Transform3D] = []
 var _cone_col: Array[Color] = []
 var _tree_points: Array[Vector2] = []
 
+# --- мелкие детали (накапливаются, в конце рисуются MultiMesh) ---
+var _d_metal_xf: Array[Transform3D] = []    # кондиционеры, пожарные площадки
+var _d_conc_xf: Array[Transform3D] = []     # балконные плиты, ступени
+var _d_rail_xf: Array[Transform3D] = []     # перила (балконы, площадки)
+var _d_pipe_xf: Array[Transform3D] = []     # водосточные трубы
+var _d_dark_xf: Array[Transform3D] = []     # дымоходы, люки на крыше
+var _d_dish_xf: Array[Transform3D] = []     # спутниковые тарелки
+var _d_path_xf: Array[Transform3D] = []     # протоптанные тропинки к дверям
+var _d_door_xf: Array[Transform3D] = []
+var _d_door_col: Array[Color] = []
+var _d_sign_xf: Array[Transform3D] = []
+var _d_sign_col: Array[Color] = []
+var _d_hedge_xf: Array[Transform3D] = []    # живые изгороди
+var _d_bed_xf: Array[Transform3D] = []      # основа клумб
+var _d_bush_xf: Array[Transform3D] = []
+var _d_bush_col: Array[Color] = []
+var _d_flower_xf: Array[Transform3D] = []
+var _d_flower_col: Array[Color] = []
+var _d_cone_xf: Array[Transform3D] = []     # дорожные конусы
+var _d_manhole_xf: Array[Transform3D] = []  # люки канализации
+var _d_stain_xf: Array[Transform3D] = []    # пятна/подтёки на асфальте
+var _d_stain_col: Array[Color] = []
+
+var _crosswalks: Array[Dictionary] = []     # зебры (для тактильных полос)
+var _parking_bays: Array[Dictionary] = []   # парковочные места
+var _asphalt_mat: StandardMaterial3D
+var _sidewalk_material: ShaderMaterial
+
 const BUILDING_SHADER := """
 shader_type spatial;
 
 instance uniform vec4 wall_color : source_color = vec4(0.5, 0.5, 0.55, 1.0);
 instance uniform vec4 glass_color : source_color = vec4(0.14, 0.24, 0.34, 1.0);
+instance uniform float style_seed = 0.0;
 
 varying vec3 wpos;
 varying vec3 wnormal;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -94,24 +129,134 @@ void vertex() {
 
 void fragment() {
 	vec3 col = wall_color.rgb;
-	float rough = 0.85;
+	float rough = 0.88;
 	float metal = 0.0;
+
 	if (abs(wnormal.y) < 0.5) {
 		float u = abs(wnormal.x) > 0.5 ? wpos.z : wpos.x;
-		vec2 cell = vec2(u / 3.0, wpos.y / 3.2);
+		float y = wpos.y;
+		vec2 cell = vec2(u / 3.0, y / 3.2);
 		vec2 f = fract(cell);
-		float win = step(0.18, f.x) * step(f.x, 0.82) * step(0.28, f.y) * step(f.y, 0.78) * step(2.4, wpos.y);
-		col = mix(col, glass_color.rgb, win);
-		rough = mix(0.85, 0.18, win);
-		metal = mix(0.0, 0.35, win);
-		// тёмная полоска между этажами
-		col *= 1.0 - 0.12 * step(f.y, 0.05);
+		vec2 cid = floor(cell);
+
+		// стиль стены: 0 штукатурка, 1 кирпич, 2 панель
+		if (style_seed < 0.5) {
+			float n = hash21(floor(vec2(u * 7.0, y * 7.0)));
+			col *= 0.95 + 0.08 * n;
+		} else if (style_seed < 1.5) {
+			vec2 b = vec2(u / 0.52, y / 0.26);
+			vec2 bf = fract(b);
+			float row = floor(b.y);
+			bf.x = fract(bf.x + mod(row, 2.0) * 0.5);
+			float mortar = clamp(step(bf.x, 0.05) + step(bf.y, 0.10), 0.0, 1.0);
+			float bn = hash21(floor(b));
+			col *= 0.90 + 0.18 * bn;
+			col = mix(col, vec3(0.55, 0.53, 0.50), mortar * 0.55);
+		} else {
+			float seam = clamp(step(f.x, 0.025) + step(f.y, 0.03), 0.0, 1.0);
+			float pn = hash21(cid);
+			col *= (0.94 + 0.10 * pn) * (1.0 - 0.20 * seam);
+		}
+
+		// окна с рамами и подоконниками
+		float above = step(2.6, y);
+		float win = step(0.22, f.x) * step(f.x, 0.78) * step(0.32, f.y) * step(f.y, 0.72) * above;
+		float frame = step(0.17, f.x) * step(f.x, 0.83) * step(0.27, f.y) * step(f.y, 0.77) * above;
+		float sill = step(0.74, f.y) * step(f.y, 0.83) * step(0.15, f.x) * step(f.x, 0.85) * above;
+
+		float rnd = hash21(cid + 7.3);
+		vec3 glass = glass_color.rgb * (0.70 + 0.6 * rnd);
+		if (rnd > 0.70) {
+			glass = mix(glass, vec3(0.58, 0.52, 0.44), 0.6); // шторы
+		}
+		glass += vec3(0.10, 0.15, 0.20) * pow(clamp(1.0 - abs(f.y - 0.40) * 2.5, 0.0, 1.0), 3.0);
+
+		col = mix(col, vec3(0.86, 0.86, 0.83), frame * (1.0 - win)); // рама
+		col = mix(col, glass, win); // стекло
+		rough = mix(rough, 0.15, win);
+		metal = mix(metal, 0.30, win);
+		col = mix(col, vec3(0.78, 0.77, 0.72), sill); // подоконник
+
+		// межэтажный пояс и цоколь
+		col *= 1.0 - 0.10 * step(f.y, 0.05);
+		float plinth = 1.0 - step(1.1, y);
+		col = mix(col, col * 0.5 + vec3(0.05, 0.05, 0.055), plinth * 0.85);
+
+		// грязь и потёки внизу
+		float dirt = 1.0 - smoothstep(0.0, 2.5, y);
+		col *= 1.0 - 0.22 * dirt;
+		float streak = hash21(vec2(cid.x * 3.7, floor(u * 2.0)));
+		col *= 1.0 - 0.12 * streak * (1.0 - smoothstep(3.0, 9.0, y)) * step(0.5, f.y);
 	} else if (wnormal.y > 0.5) {
-		col *= 0.75;
+		col *= 0.72;
 	}
+
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	METALLIC = metal;
+}
+"""
+
+const GROUND_SHADER := """
+shader_type spatial;
+
+uniform vec4 grass_dark : source_color = vec4(0.13, 0.30, 0.10, 1.0);
+uniform vec4 grass_light : source_color = vec4(0.33, 0.52, 0.21, 1.0);
+uniform vec4 dry : source_color = vec4(0.55, 0.50, 0.28, 1.0);
+uniform sampler2D detail;
+
+varying vec3 wpos;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 uv = wpos.xz;
+	float big = texture(detail, uv * 0.008).r;
+	float mid = texture(detail, uv * 0.05).r;
+	float fine = texture(detail, uv * 0.35).r;
+	vec3 col = mix(grass_dark.rgb, grass_light.rgb, big);
+	col = mix(col, dry.rgb, smoothstep(0.62, 0.85, big) * 0.75);
+	col *= 0.82 + 0.36 * mid;
+	col *= 0.90 + 0.20 * fine;
+	ALBEDO = col;
+	ROUGHNESS = 1.0;
+}
+"""
+
+const SIDEWALK_SHADER := """
+shader_type spatial;
+
+varying vec3 wpos;
+varying vec3 wnormal;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+void fragment() {
+	vec3 col;
+	if (wnormal.y > 0.5) {
+		vec2 tp = wpos.xz;
+		vec2 f = fract(tp);
+		float joint = clamp(step(f.x, 0.035) + step(f.y, 0.035), 0.0, 1.0);
+		float h = hash21(floor(tp));
+		col = vec3(0.60, 0.59, 0.56) * (0.92 + 0.12 * h);
+		col *= 1.0 - 0.35 * joint;
+		col *= 0.95 + 0.08 * hash21(floor(tp * 3.0));
+	} else {
+		col = vec3(0.46, 0.45, 0.43); // бок — бордюрная зона
+	}
+	ALBEDO = col;
+	ROUGHNESS = 0.95;
 }
 """
 
@@ -1382,24 +1527,38 @@ func _setup_environment() -> void:
 		var env: Environment = we.environment
 		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
 			var sm := env.sky.sky_material as ProceduralSkyMaterial
-			sm.sky_top_color = Color(0.20, 0.42, 0.80)
-			sm.sky_horizon_color = Color(0.72, 0.84, 0.95)
+			sm.sky_top_color = Color(0.18, 0.40, 0.78)
+			sm.sky_horizon_color = Color(0.84, 0.83, 0.76)
 			sm.sky_curve = 0.2
-			sm.ground_horizon_color = Color(0.62, 0.70, 0.72)
+			sm.ground_horizon_color = Color(0.70, 0.72, 0.72)
 			sm.ground_bottom_color = Color(0.25, 0.30, 0.30)
 		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		env.ambient_light_energy = 0.9
-		env.glow_enabled = false
-		env.fog_enabled = false
+		# мягкое свечение окон, фонарей и светофоров
+		env.glow_enabled = true
+		env.glow_intensity = 0.5
+		env.glow_strength = 0.9
+		env.glow_bloom = 0.12
+		env.glow_hdr_threshold = 1.0
+		# лёгкий туман на дальности
+		env.fog_enabled = true
+		env.fog_light_color = Color(0.80, 0.85, 0.92)
+		env.fog_density = 0.0011
+		env.fog_sky_affect = 0.15
 		env.adjustment_enabled = false
+		# SSAO только на десктопе (на мобиле выключается в _apply_mobile_perf)
+		if OS.get_name() != "Android" and OS.get_name() != "iOS":
+			env.ssao_enabled = true
+			env.ssao_radius = 1.2
+			env.ssao_intensity = 1.6
 
 	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
 	if sun != null:
-		sun.light_color = Color(1.0, 0.95, 0.84)
-		sun.light_energy = 1.2
+		sun.light_color = Color(1.0, 0.93, 0.82)
+		sun.light_energy = 1.15
 		sun.shadow_enabled = true
-		sun.directional_shadow_max_distance = 60.0
+		sun.directional_shadow_max_distance = 80.0
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	var fill := get_node_or_null("FillLight") as DirectionalLight3D
 	if fill != null:
@@ -1460,6 +1619,10 @@ func _apply_mobile_perf() -> void:
 		var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
 		if sun:
 			sun.shadow_enabled = false
+		var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+		if we != null and we.environment != null:
+			we.environment.glow_enabled = false
+			we.environment.ssao_enabled = false
 
 func _setup_ground() -> void:
 	var mi := get_node_or_null("Ground/MeshInstance3D") as MeshInstance3D
@@ -1467,25 +1630,19 @@ func _setup_ground() -> void:
 		return
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.frequency = 0.012
-	noise.fractal_octaves = 3
-	var grad := Gradient.new()
-	grad.set_color(0, Color(0.62, 0.70, 0.58))
-	grad.set_color(1, Color(1.0, 1.0, 1.0))
+	noise.frequency = 0.01
+	noise.fractal_octaves = 4
 	var tex := NoiseTexture2D.new()
 	tex.noise = noise
 	tex.seamless = true
 	tex.width = 512
 	tex.height = 512
-	tex.color_ramp = grad
 
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.36, 0.58, 0.30)
-	mat.albedo_texture = tex
-	mat.roughness = 1.0
-	mat.uv1_triplanar = true
-	mat.uv1_world_triplanar = true
-	mat.uv1_scale = Vector3.ONE * 0.05
+	var sh := Shader.new()
+	sh.code = GROUND_SHADER
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("detail", tex)
 	mi.material_override = mat
 
 # ------------------------------------------------------------------
@@ -1592,6 +1749,9 @@ func _build_city() -> void:
 	_build_street_props()
 	_scatter_trees()
 	_finalize_vegetation()
+	_add_bus_stops()
+	_finalize_building_details()
+	_add_parked_cars()
 
 func _place_building_block(center: Vector3, count_x: int, count_z: int, spacing: float) -> void:
 	var start_x = center.x - (count_x - 1) * spacing * 0.5
@@ -1623,7 +1783,43 @@ func _make_road(pos: Vector3, size: Vector3) -> void:
 	var road_size := Vector3(size.x, 0.12, size.z)
 	var road_pos := Vector3(pos.x, 0.0, pos.z)
 	road_rects.append(Rect2(pos.x - size.x * 0.5, pos.z - size.z * 0.5, size.x, size.z))
-	_make_box(road_pos, road_size, Color(0.16, 0.17, 0.2, 1), true)
+	_make_box(road_pos, road_size, Color(0.16, 0.17, 0.2, 1), true, _get_asphalt_mat())
+
+func _get_asphalt_mat() -> StandardMaterial3D:
+	if _asphalt_mat == null:
+		var noise := FastNoiseLite.new()
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.frequency = 0.06
+		noise.fractal_octaves = 3
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.60, 0.60, 0.62))
+		grad.set_color(1, Color(1.0, 1.0, 1.0))
+		var tex := NoiseTexture2D.new()
+		tex.noise = noise
+		tex.seamless = true
+		tex.width = 256
+		tex.height = 256
+		tex.color_ramp = grad
+		_asphalt_mat = StandardMaterial3D.new()
+		_asphalt_mat.albedo_color = Color(0.175, 0.18, 0.19)
+		_asphalt_mat.albedo_texture = tex
+		_asphalt_mat.roughness = 0.95
+		_asphalt_mat.uv1_triplanar = true
+		_asphalt_mat.uv1_world_triplanar = true
+		_asphalt_mat.uv1_scale = Vector3.ONE * 0.06
+	return _asphalt_mat
+
+func _get_vc_mat(roughness := 0.85, metallic := 0.0) -> StandardMaterial3D:
+	# материал, использующий цвета инстансов как albedo
+	var key := "vc_%s_%s" % [roughness, metallic]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = roughness
+	m.metallic = metallic
+	_mat_cache[key] = m
+	return m
 
 func _get_mat(color: Color, roughness := 0.9, metallic := 0.0) -> StandardMaterial3D:
 	var key := "%s_%s_%s" % [color.to_html(true), roughness, metallic]
@@ -1636,12 +1832,12 @@ func _get_mat(color: Color, roughness := 0.9, metallic := 0.0) -> StandardMateri
 	_mat_cache[key] = mat
 	return mat
 
-func _make_box(pos: Vector3, size: Vector3, color: Color, with_collision: bool) -> void:
+func _make_box(pos: Vector3, size: Vector3, color: Color, with_collision: bool, mat: Material = null) -> void:
 	var mesh_instance := MeshInstance3D.new()
 	var box_mesh := BoxMesh.new()
 	box_mesh.size = size
 	mesh_instance.mesh = box_mesh
-	mesh_instance.material_override = _get_mat(color, 0.9)
+	mesh_instance.material_override = mat if mat != null else _get_mat(color, 0.9)
 	mesh_instance.position = pos
 	add_child(mesh_instance)
 
@@ -1677,7 +1873,105 @@ func _make_building_mesh(center: Vector3, size: Vector3, color: Color) -> MeshIn
 	mi.set_instance_shader_parameter("wall_color", color)
 	var glass := [Color(0.14, 0.24, 0.34), Color(0.18, 0.30, 0.40), Color(0.10, 0.16, 0.26)]
 	mi.set_instance_shader_parameter("glass_color", glass[rng.randi() % glass.size()])
+	mi.set_instance_shader_parameter("style_seed", float(rng.randi_range(0, 2)))
 	return mi
+
+# ------------------------------------------------------------------
+#  Мелкие детали зданий: входы, балконы, кондиционеры, водостоки
+# ------------------------------------------------------------------
+func _push_box(arr: Array[Transform3D], center: Vector3, size: Vector3, yaw := 0.0) -> void:
+	var b := Basis.IDENTITY
+	if yaw != 0.0:
+		b = Basis(Vector3.UP, yaw)
+	arr.append(Transform3D(b * Basis.from_scale(size), center))
+
+func _push_cyl(arr: Array[Transform3D], center: Vector3, radius: float, height: float, yaw := 0.0, tilt := 0.0) -> void:
+	var b := Basis.IDENTITY
+	if tilt != 0.0:
+		b = Basis(Vector3.RIGHT, tilt)
+	if yaw != 0.0:
+		b = Basis(Vector3.UP, yaw) * b
+	arr.append(Transform3D(b * Basis.from_scale(Vector3(radius * 2.0, height, radius * 2.0)), center))
+
+# Направление "к ближайшей дороге" из точки (для входов, вывесок, тропинок)
+func _facing_dir(pos: Vector2) -> Vector2:
+	var best := Vector2(0, 1)
+	var best_d := INF
+	for r in road_rects:
+		var px := clampf(pos.x, r.position.x, r.position.x + r.size.x)
+		var pz := clampf(pos.y, r.position.y, r.position.y + r.size.y)
+		var d := Vector2(pos.x - px, pos.y - pz).length()
+		if d < best_d:
+			best_d = d
+			if d < 0.01:
+				var c := r.get_center()
+				best = (c - pos).normalized() if c.distance_to(pos) > 0.01 else Vector2(0, 1)
+			else:
+				best = Vector2(px - pos.x, pz - pos.y).normalized()
+	return best
+
+# Фасадные детали: дверь с козырьком и ступенями, вывеска, кондиционеры,
+# балконы, водосток, тропинка к дороге. f — единичное направление к дороге.
+func _add_building_facade(pos: Vector3, size: Vector3, f: Vector2) -> void:
+	var yaw := atan2(-f.x, -f.y)          # локальный -Z смотрит на дорогу
+	var b := Basis(Vector3.UP, yaw)
+	# половина глубины здания вдоль f (локальная ось Z)
+	var half_z: float
+	var half_x: float
+	if absf(f.x) > 0.5:
+		half_z = size.x * 0.5
+		half_x = size.z * 0.5
+	else:
+		half_z = size.z * 0.5
+		half_x = size.x * 0.5
+	var origin := Vector3(pos.x, 0, pos.z)
+	var w2p := func(local: Vector3) -> Vector3: return origin + b * local
+
+	# дверь + козырёк + ступени
+	var door_col := [
+		Color(0.24, 0.15, 0.10), Color(0.15, 0.18, 0.25), Color(0.30, 0.30, 0.32),
+		Color(0.35, 0.22, 0.12)
+	]
+	_d_door_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.1, 2.1, 0.2)), w2p.call(Vector3(0, 1.2, -half_z))))
+	_d_door_col.append(door_col[rng.randi() % door_col.size()])
+	_d_conc_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.8, 0.15, 1.1)), w2p.call(Vector3(0, 0.075, -half_z - 0.55))))
+	_d_conc_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.5, 0.15, 0.7)), w2p.call(Vector3(0, 0.225, -half_z - 0.3))))
+	_d_metal_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.6, 0.1, 0.9)), w2p.call(Vector3(0, 2.4, -half_z - 0.45))))
+
+	# тропинка к дороге
+	_d_path_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.3, 0.02, 3.0)), w2p.call(Vector3(0, 0.012, -half_z - 2.7))))
+
+	# вывеска над входом (первый этаж)
+	var sign_cols := [
+		Color(0.85, 0.20, 0.18), Color(0.15, 0.35, 0.80), Color(0.15, 0.60, 0.30),
+		Color(0.95, 0.60, 0.10), Color(0.75, 0.20, 0.60), Color(0.10, 0.65, 0.70)
+	]
+	_d_sign_xf.append(Transform3D(b * Basis.from_scale(Vector3(2.4, 0.55, 0.18)), w2p.call(Vector3(0, 3.15, -half_z - 0.09))))
+	_d_sign_col.append(sign_cols[rng.randi() % sign_cols.size()])
+
+	# кондиционеры по этажам
+	var n_ac := int(clampf(size.y / 7.0, 1.0, 4.0))
+	for i in range(n_ac):
+		var fy := 4.0 + float(i) * 3.2
+		if fy > size.y - 1.5:
+			break
+		var ox := rng.randf_range(-half_x * 0.7, half_x * 0.7)
+		_d_metal_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.65, 0.45, 0.4)), w2p.call(Vector3(ox, fy, -half_z - 0.2))))
+
+	# балконы (у высоких домов, колонной)
+	if size.y > 9.0 and rng.randf() < 0.55:
+		var bx := rng.randf_range(-half_x * 0.5, half_x * 0.5)
+		var fy := 3.6
+		while fy < size.y - 2.0:
+			_d_conc_xf.append(Transform3D(b * Basis.from_scale(Vector3(2.6, 0.12, 1.0)), w2p.call(Vector3(bx, fy, -half_z - 0.5))))
+			_d_rail_xf.append(Transform3D(b * Basis.from_scale(Vector3(2.6, 0.55, 0.07)), w2p.call(Vector3(bx, fy + 0.33, -half_z - 1.0))))
+			_d_rail_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.07, 0.55, 1.0)), w2p.call(Vector3(bx - 1.27, fy + 0.33, -half_z - 0.5))))
+			_d_rail_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.07, 0.55, 1.0)), w2p.call(Vector3(bx + 1.27, fy + 0.33, -half_z - 0.5))))
+			fy += 3.2
+
+	# водосточная труба у угла
+	var px2: float = half_x - 0.18 if rng.randf() < 0.5 else -(half_x - 0.18)
+	_d_pipe_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.14, size.y - 0.3, 0.14)), w2p.call(Vector3(px2, size.y * 0.5, -half_z - 0.08))))
 
 func _make_building(pos: Vector3, size: Vector3, color: Color) -> void:
 	building_rects.append(Rect2(pos.x - size.x * 0.5, pos.z - size.z * 0.5, size.x, size.z))
@@ -1694,6 +1988,9 @@ func _make_building(pos: Vector3, size: Vector3, color: Color) -> void:
 	col.shape = shape
 	body.add_child(col)
 	add_child(body)
+
+	# фасадные детали со стороны дороги
+	_add_building_facade(pos, size, _facing_dir(Vector2(pos.x, pos.z)))
 
 	# Крыша / верх — выбираем стиль по высоте
 	var style := rng.randf()
@@ -1721,6 +2018,14 @@ func _add_visual_box(center: Vector3, size: Vector3, mat: Material) -> void:
 func _add_cornice(pos: Vector3, size: Vector3, color: Color) -> void:
 	var c := Color(color.r * 0.65, color.g * 0.65, color.b * 0.65)
 	_add_visual_box(Vector3(pos.x, size.y + 0.175, pos.z), Vector3(size.x * 1.04, 0.35, size.z * 1.04), _get_mat(c, 0.9))
+	# парапет поверх карниза (у части зданий)
+	if rng.randf() < 0.7:
+		var mat := _get_mat(c.darkened(0.15), 0.9)
+		var top := size.y + 0.35 + 0.25
+		_add_visual_box(Vector3(pos.x, top, pos.z + size.z * 0.52), Vector3(size.x * 1.04, 0.5, 0.25), mat)
+		_add_visual_box(Vector3(pos.x, top, pos.z - size.z * 0.52), Vector3(size.x * 1.04, 0.5, 0.25), mat)
+		_add_visual_box(Vector3(pos.x + size.x * 0.52, top, pos.z), Vector3(0.25, 0.5, size.z * 1.04), mat)
+		_add_visual_box(Vector3(pos.x - size.x * 0.52, top, pos.z), Vector3(0.25, 0.5, size.z * 1.04), mat)
 
 func _add_gable_roof(pos: Vector3, size: Vector3) -> void:
 	var roof_colors := [Color(0.55, 0.22, 0.18), Color(0.36, 0.30, 0.28), Color(0.20, 0.30, 0.45)]
@@ -1757,6 +2062,26 @@ func _add_roof_props(pos: Vector3, size: Vector3) -> void:
 		tank.material_override = _get_mat(Color(0.5, 0.35, 0.25), 0.8)
 		tank.position = Vector3(pos.x + size.x * 0.2, top + 0.8, pos.z - size.z * 0.2)
 		add_child(tank)
+	# дымоход
+	if rng.randf() < 0.6:
+		var cx := pos.x + rng.randf_range(-size.x * 0.3, size.x * 0.3)
+		var cz := pos.z + rng.randf_range(-size.z * 0.3, size.z * 0.3)
+		_d_dark_xf.append(Transform3D(Basis.from_scale(Vector3(0.7, 1.4, 0.7)), Vector3(cx, top + 0.7, cz)))
+	# люк выхода на крышу
+	if rng.randf() < 0.4:
+		_d_dark_xf.append(Transform3D(Basis.from_scale(Vector3(1.1, 0.35, 1.1)), Vector3(pos.x - size.x * 0.2, top + 0.175, pos.z + size.z * 0.2)))
+	# спутниковая тарелка
+	if rng.randf() < 0.45:
+		_push_cyl(_d_dish_xf, Vector3(pos.x + size.x * 0.3, top + 0.55, pos.z - size.z * 0.25), 0.45, 0.08, 0.0, -0.9)
+	# пожарная лестница (площадки с перилами) у высоких зданий
+	if size.y > 16.0 and rng.randf() < 0.35:
+		var side: float = 1.0 if rng.randf() < 0.5 else -1.0
+		var fx := pos.x + side * (size.x * 0.5 + 0.45)
+		var fyy := size.y - 3.5
+		while fyy > 4.0:
+			_d_metal_xf.append(Transform3D(Basis.from_scale(Vector3(0.9, 0.08, 1.8)), Vector3(fx, fyy, pos.z)))
+			_d_rail_xf.append(Transform3D(Basis.from_scale(Vector3(0.06, 0.5, 1.8)), Vector3(fx + side * 0.4, fyy + 0.3, pos.z)))
+			fyy -= 3.2
 
 func _add_antenna(base: Vector3) -> void:
 	var mi := MeshInstance3D.new()
@@ -2034,32 +2359,204 @@ func _update_pedestrians(delta: float) -> void:
 		if arm_r: arm_r.rotation.x = swing * 0.7
 		node.position.y = -0.2 + absf(sin(p["phase"])) * 0.025
 
-func _mark(pos: Vector3, size: Vector3, color: Color) -> void:
-	_marking_xf.append(Transform3D(Basis.from_scale(size), pos))
+func _mark(pos: Vector3, size: Vector3, color: Color, yaw := 0.0) -> void:
+	var b := Basis.IDENTITY
+	if yaw != 0.0:
+		b = Basis(Vector3.UP, yaw)
+	_marking_xf.append(Transform3D(b * Basis.from_scale(size), pos))
 	_marking_col.append(color)
 
+# Занятые интервалы вдоль дороги (пересечения с другими дорогами),
+# в локальных координатах вдоль оси от -len/2 до +len/2. Пары [начало, конец].
+func _blocked_along(r: Rect2) -> Array:
+	var along_x := r.size.x > r.size.y
+	var res: Array = []
+	for o in road_rects:
+		if o == r:
+			continue
+		if not o.intersects(r.grow(-0.4)):
+			continue
+		var s: float
+		var e: float
+		if along_x:
+			s = maxf(o.position.x, r.position.x)
+			e = minf(o.position.x + o.size.x, r.position.x + r.size.x)
+		else:
+			s = maxf(o.position.y, r.position.y)
+			e = minf(o.position.y + o.size.y, r.position.y + r.size.y)
+		if e - s > 0.6:
+			var c0 := r.get_center()
+			var off: float = c0.x if along_x else c0.y
+			res.append([s - off, e - off])
+	if res.is_empty():
+		return res
+	res.sort_custom(func(a, b): return a[0] < b[0])
+	var merged: Array = []
+	for iv in res:
+		if merged.is_empty() or iv[0] > merged[merged.size() - 1][1] + 0.5:
+			merged.append([iv[0], iv[1]])
+		else:
+			var last: Array = merged[merged.size() - 1]
+			last[1] = maxf(last[1], iv[1])
+	return merged
+
+# Свободные участки дороги (дополнение до [-len/2, len/2]), длиной от 4 м
+func _free_segments(length: float, blocked: Array) -> Array:
+	var segs: Array = []
+	var cursor := -length * 0.5 + 0.3
+	var end := length * 0.5 - 0.3
+	for iv in blocked:
+		var s: float = maxf(iv[0], cursor)
+		if s - cursor > 4.0:
+			segs.append([cursor, s])
+		cursor = maxf(cursor, iv[1])
+	if end - cursor > 4.0:
+		segs.append([cursor, end])
+	return segs
+
+# Стрелка направления (указывает вдоль +X, поворачивается yaw)
+func _add_arrow(pos: Vector3, yaw: float) -> void:
+	var white := Color(0.92, 0.92, 0.92)
+	_mark(pos, Vector3(2.6, 0.02, 0.4), white, yaw)
+	var b := Basis(Vector3.UP, yaw)
+	_mark(pos + b * Vector3(1.55, 0, 0.42), Vector3(1.1, 0.02, 0.32), white, yaw + 0.62)
+	_mark(pos + b * Vector3(1.55, 0, -0.42), Vector3(1.1, 0.02, 0.32), white, yaw - 0.62)
+
 func _add_road_markings() -> void:
-	# Center dashed line north-south
-	for z in range(-120, 121, 10):
-		if abs(z) % 20 == 0:
-			_mark(Vector3(0, 0.07, z), Vector3(0.5, 0.02, 5.5), Color(0.95, 0.9, 0.4))
-	# Center dashed line east-west
-	for x in range(-120, 121, 10):
-		if abs(x) % 20 == 0:
-			_mark(Vector3(x, 0.07, 0), Vector3(5.5, 0.02, 0.5), Color(0.95, 0.9, 0.4))
-	# Side road markings
-	for z in range(-100, 101, 12):
-		_mark(Vector3(-70, 0.07, z), Vector3(0.4, 0.02, 4.0), Color(0.9, 0.9, 0.9))
-		_mark(Vector3(70, 0.07, z), Vector3(0.4, 0.02, 4.0), Color(0.9, 0.9, 0.9))
-	for x in range(-100, 101, 12):
-		_mark(Vector3(x, 0.07, -70), Vector3(4.0, 0.02, 0.4), Color(0.9, 0.9, 0.9))
-		_mark(Vector3(x, 0.07, 70), Vector3(4.0, 0.02, 0.4), Color(0.9, 0.9, 0.9))
-	# Crosswalks near center
-	for i in range(6):
-		_mark(Vector3(-6 + i * 2.4, 0.07, 12), Vector3(1.2, 0.02, 3.0), Color(0.95, 0.95, 0.95))
-		_mark(Vector3(-6 + i * 2.4, 0.07, -12), Vector3(1.2, 0.02, 3.0), Color(0.95, 0.95, 0.95))
-		_mark(Vector3(12, 0.07, -6 + i * 2.4), Vector3(3.0, 0.02, 1.2), Color(0.95, 0.95, 0.95))
-		_mark(Vector3(-12, 0.07, -6 + i * 2.4), Vector3(3.0, 0.02, 1.2), Color(0.95, 0.95, 0.95))
+	var yellow := Color(0.95, 0.88, 0.40)
+	var white := Color(0.92, 0.92, 0.92)
+
+	for r in road_rects:
+		var along_x := r.size.x > r.size.y
+		var length: float = r.size.x if along_x else r.size.y
+		var width: float = r.size.y if along_x else r.size.x
+		var c0 := r.get_center()
+		var blocked := _blocked_along(r)
+		var segs := _free_segments(length, blocked)
+
+		# осевая пунктирная и краевые линии — только вне пересечений
+		for seg in segs:
+			var s0: float = seg[0]
+			var s1: float = seg[1]
+			# пунктир: штрих 4 м через 5 м
+			var t := s0 + 1.0
+			while t + 4.0 <= s1:
+				var mid := t + 2.0
+				if along_x:
+					_mark(Vector3(c0.x + mid, 0.07, c0.y), Vector3(4.0, 0.02, 0.35), yellow)
+				else:
+					_mark(Vector3(c0.x, 0.07, c0.y + mid), Vector3(0.35, 0.02, 4.0), yellow)
+				t += 9.0
+			# сплошные краевые линии
+			var elen := (s1 - s0) - 0.4
+			if elen > 2.0:
+				var emid := (s0 + s1) * 0.5
+				var eoff := width * 0.5 - 0.55
+				for side in [-1.0, 1.0]:
+					var sd: float = side
+					if along_x:
+						_mark(Vector3(c0.x + emid, 0.07, c0.y + sd * eoff), Vector3(elen, 0.02, 0.25), white)
+					else:
+						_mark(Vector3(c0.x + sd * eoff, 0.07, c0.y + emid), Vector3(0.25, 0.02, elen), white)
+			# стрелки направления на длинных участках
+			if s1 - s0 > 12.0:
+				var amid := (s0 + s1) * 0.5
+				if along_x:
+					_add_arrow(Vector3(c0.x + amid, 0.07, c0.y + width * 0.22), 0.0)
+					_add_arrow(Vector3(c0.x + amid, 0.07, c0.y - width * 0.22), PI)
+				else:
+					_add_arrow(Vector3(c0.x - width * 0.22, 0.07, c0.y + amid), -PI * 0.5)
+					_add_arrow(Vector3(c0.x + width * 0.22, 0.07, c0.y + amid), PI * 0.5)
+			# люки канализации и пятна на асфальте
+			var n_mh := int((s1 - s0) / 22.0)
+			for i in range(n_mh):
+				var mm := s0 + 11.0 + float(i) * 22.0
+				if along_x:
+					_d_manhole_xf.append(Transform3D(Basis.from_scale(Vector3(1.1, 0.02, 1.1)), Vector3(c0.x + mm, 0.068, c0.y + width * 0.25)))
+				else:
+					_d_manhole_xf.append(Transform3D(Basis.from_scale(Vector3(1.1, 0.02, 1.1)), Vector3(c0.x - width * 0.25, 0.068, c0.y + mm)))
+			var n_st := int((s1 - s0) / 30.0) + 1
+			for i in range(n_st):
+				var m2 := rng.randf_range(s0, s1)
+				var across := rng.randf_range(-width * 0.35, width * 0.35)
+				var sp: Vector3
+				if along_x:
+					sp = Vector3(c0.x + m2, 0.067, c0.y + across)
+				else:
+					sp = Vector3(c0.x + across, 0.067, c0.y + m2)
+				var sc := rng.randf_range(0.7, 1.8)
+				_d_stain_xf.append(Transform3D(Basis.from_scale(Vector3(sc, 0.015, sc * rng.randf_range(0.6, 1.4))), sp))
+				_d_stain_col.append(Color(0.07, 0.07, 0.08).lerp(Color(0.13, 0.12, 0.11), rng.randf()))
+
+		# зебры и стоп-линии на подходах к каждому пересечению
+		for iv in blocked:
+			for edge in [iv[0], iv[1]]:
+				var dir: float = -1.0 if edge == iv[0] else 1.0
+				var band_lo := minf(edge + dir * 0.6, edge + dir * 3.6)
+				var band_hi := maxf(edge + dir * 0.6, edge + dir * 3.6)
+				# полоса должна быть в пределах дороги и не налезать на другое пересечение
+				if band_lo < -length * 0.5 + 0.3 or band_hi > length * 0.5 - 0.3:
+					continue
+				var clash := false
+				for iv2 in blocked:
+					if band_lo < iv2[1] and band_hi > iv2[0]:
+						clash = true
+						break
+				if clash:
+					continue
+				# зебра: 4 полосы поперёк дороги
+				for i in range(4):
+					var m := band_lo + 0.375 + float(i) * 0.75
+					if along_x:
+						_mark(Vector3(c0.x + m, 0.07, c0.y), Vector3(0.5, 0.02, width - 1.0), white)
+					else:
+						_mark(Vector3(c0.x, 0.07, c0.y + m), Vector3(width - 1.0, 0.02, 0.5), white)
+				var bmid := (band_lo + band_hi) * 0.5
+				var bpos: Vector2
+				if along_x:
+					bpos = Vector2(c0.x + bmid, c0.y)
+				else:
+					bpos = Vector2(c0.x, c0.y + bmid)
+				_crosswalks.append({"pos": bpos, "along_x": along_x, "width": width})
+				# стоп-линия перед зеброй
+				var sl: float = edge + dir * 4.2
+				var sl_clash := false
+				for iv2 in blocked:
+					if sl > iv2[0] and sl < iv2[1]:
+						sl_clash = true
+						break
+				if not sl_clash and absf(sl) < length * 0.5 - 0.5:
+					if along_x:
+						_mark(Vector3(c0.x + sl, 0.07, c0.y), Vector3(0.45, 0.02, width - 1.0), white)
+					else:
+						_mark(Vector3(c0.x, 0.07, c0.y + sl), Vector3(width - 1.0, 0.02, 0.45), white)
+
+		# парковочные места вдоль края широких дорог
+		if width >= 10.5:
+			for side in [-1.0, 1.0]:
+				var sd: float = side
+				for seg in segs:
+					var ps0: float = seg[0]
+					var ps1: float = seg[1]
+					if ps1 - ps0 < 12.0:
+						continue
+					var t := ps0 + 5.0
+					while t + 5.6 <= ps1 - 1.0:
+						var center := t + 2.8
+						var across_in := width * 0.5 - 2.7
+						var across_mid := width * 0.5 - 1.6
+						if along_x:
+							_mark(Vector3(c0.x + center, 0.07, c0.y + sd * across_in), Vector3(5.6, 0.02, 0.15), white)
+							_mark(Vector3(c0.x + t, 0.07, c0.y + sd * across_mid), Vector3(0.15, 0.02, 2.2), white)
+							_mark(Vector3(c0.x + t + 5.6, 0.07, c0.y + sd * across_mid), Vector3(0.15, 0.02, 2.2), white)
+							_parking_bays.append({"pos": Vector2(c0.x + center, c0.y + sd * (width * 0.5 - 1.55)), "along_x": true})
+						else:
+							_mark(Vector3(c0.x + sd * across_in, 0.07, c0.y + center), Vector3(0.15, 0.02, 5.6), white)
+							_mark(Vector3(c0.x + sd * across_mid, 0.07, c0.y + t), Vector3(2.2, 0.02, 0.15), white)
+							_mark(Vector3(c0.x + sd * across_mid, 0.07, c0.y + t + 5.6), Vector3(2.2, 0.02, 0.15), white)
+							_parking_bays.append({"pos": Vector2(c0.x + sd * (width * 0.5 - 1.55), c0.y + center), "along_x": false})
+						t += 9.5
+
 
 	# Вся разметка — один MultiMesh (один draw call вместо сотни)
 	var unit := BoxMesh.new()
@@ -2104,57 +2601,99 @@ func _make_traffic_light(pos: Vector3) -> void:
 	add_child(box)
 
 	var colors = [Color(1, 0.2, 0.2), Color(1, 0.9, 0.2), Color(0.2, 1, 0.3)]
+	# горит только один сигнал (зелёный), остальные — тёмные линзы
+	var lit := 2
 	for i in range(3):
 		var lamp := MeshInstance3D.new()
 		var s := SphereMesh.new()
 		s.radius = 0.12
 		s.height = 0.24
 		var m := StandardMaterial3D.new()
-		m.albedo_color = colors[i]
-		m.emission_enabled = true
-		m.emission = colors[i]
-		m.emission_energy_multiplier = 1.5
+		if i == lit:
+			m.albedo_color = colors[i]
+			m.emission_enabled = true
+			m.emission = colors[i]
+			m.emission_energy_multiplier = 1.5
+		else:
+			m.albedo_color = colors[i].darkened(0.72)
 		s.material = m
 		lamp.mesh = s
 		lamp.position = pos + Vector3(0, 4.8 - i * 0.32, 0.22)
 		add_child(lamp)
+		# козырёк над каждым сигналом
+		var visor := MeshInstance3D.new()
+		var vm := BoxMesh.new()
+		vm.size = Vector3(0.34, 0.06, 0.2)
+		var vm_mat := StandardMaterial3D.new()
+		vm_mat.albedo_color = Color(0.08, 0.08, 0.09)
+		vm.material = vm_mat
+		visor.mesh = vm
+		visor.position = pos + Vector3(0, 4.96 - i * 0.32, 0.3)
+		visor.rotation.x = -0.25
+		add_child(visor)
+
+	# пешеходный сигнал сбоку
+	var ped := MeshInstance3D.new()
+	var pm := BoxMesh.new()
+	pm.size = Vector3(0.28, 0.28, 0.12)
+	var ped_mat := StandardMaterial3D.new()
+	ped_mat.albedo_color = Color(0.12, 0.12, 0.13)
+	pm.material = ped_mat
+	ped.mesh = pm
+	ped.position = pos + Vector3(0.2, 3.4, 0.1)
+	add_child(ped)
 
 func _add_parked_cars() -> void:
-	var spots = [
-		Vector3(-15, 0.35, -28), Vector3(-15, 0.35, -22), Vector3(-15, 0.35, -16),
-		Vector3(15, 0.35, 28), Vector3(15, 0.35, 22), Vector3(15, 0.35, 16),
-		Vector3(-82, 0.35, -10), Vector3(-82, 0.35, 10),
-		Vector3(82, 0.35, -10), Vector3(82, 0.35, 10),
-		Vector3(28, 0.35, -82), Vector3(22, 0.35, -82)
+	if _parking_bays.is_empty():
+		return
+	var cols := [
+		Color(0.80, 0.15, 0.15), Color(0.15, 0.35, 0.85), Color(0.92, 0.92, 0.92),
+		Color(0.20, 0.75, 0.35), Color(0.95, 0.60, 0.10), Color(0.12, 0.12, 0.14),
+		Color(0.55, 0.57, 0.60), Color(0.95, 0.85, 0.20)
 	]
-	var cols = [Color(0.8,0.15,0.15), Color(0.15,0.35,0.85), Color(0.9,0.9,0.9), Color(0.2,0.75,0.35), Color(0.95,0.6,0.1)]
-	for i in range(spots.size()):
-		var car_node := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(1.7, 0.8, 3.4)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = cols[i % cols.size()]
-		mat.roughness = 0.4
-		mat.metallic = 0.2
-		box.material = mat
-		car_node.mesh = box
-		car_node.position = spots[i]
-		if abs(spots[i].x) > 40:
-			car_node.rotation.y = PI * 0.5
-		add_child(car_node)
+	var body_xf: Array[Transform3D] = []
+	var body_col: Array[Color] = []
+	var cab_xf: Array[Transform3D] = []
+	var cab_col: Array[Color] = []
+	var wheel_xf: Array[Transform3D] = []
+	var none: Array[Color] = []
 
-		var top := MeshInstance3D.new()
-		var top_box := BoxMesh.new()
-		top_box.size = Vector3(1.3, 0.6, 1.6)
-		var top_mat := StandardMaterial3D.new()
-		top_mat.albedo_color = Color(0.15, 0.18, 0.22)
-		top_mat.roughness = 0.3
-		top_box.material = top_mat
-		top.mesh = top_box
-		top.position = spots[i] + Vector3(0, 0.65, -0.2)
-		if abs(spots[i].x) > 40:
-			top.rotation.y = PI * 0.5
-		add_child(top)
+	# заполняем примерно половину мест, детерминированно через rng
+	for bay in _parking_bays:
+		if rng.randf() > 0.5:
+			continue
+		var p: Vector2 = bay["pos"]
+		var along_x: bool = bay["along_x"]
+		# авто стоит вдоль дороги (длина по локальной Z → мировая X при along_x)
+		var yaw: float = PI * 0.5 if along_x else 0.0
+		var b := Basis(Vector3.UP, yaw)
+		var base := Vector3(p.x, 0, p.y)
+		var col: Color = cols[rng.randi() % cols.size()]
+		# корпус (длина 4.4 вдоль локального Z)
+		body_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.8, 0.75, 4.4)), base + Vector3(0, 0.56, 0)))
+		body_col.append(col)
+		# кабина чуть сдвинута назад
+		cab_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.55, 0.6, 2.0)), base + Vector3(0, 1.18, -0.25)))
+		cab_col.append(Color(0.13, 0.15, 0.18))
+		# колёса (цилиндры, ось вдоль локального X)
+		var wb := b * Basis(Vector3.BACK, PI * 0.5)
+		for sx in [-0.85, 0.85]:
+			for sz in [-1.4, 1.4]:
+				wheel_xf.append(Transform3D(wb * Basis.from_scale(Vector3(0.66, 0.26, 0.66)), base + b * Vector3(sx, 0.33, sz)))
+
+	var body := BoxMesh.new()
+	body.size = Vector3.ONE
+	_add_multimesh(body, body_xf, body_col, true, _get_vc_mat(0.35, 0.25))
+	var cab := BoxMesh.new()
+	cab.size = Vector3.ONE
+	_add_multimesh(cab, cab_xf, cab_col, false, _get_vc_mat(0.2, 0.1))
+	var wheel := CylinderMesh.new()
+	wheel.top_radius = 0.5
+	wheel.bottom_radius = 0.5
+	wheel.height = 1.0
+	wheel.radial_segments = 10
+	wheel.rings = 1
+	_add_multimesh(wheel, wheel_xf, none, false, _get_mat(Color(0.08, 0.08, 0.09), 0.8))
 
 func _spawn_traffic_cars() -> void:
 	var routes = [
@@ -2403,11 +2942,52 @@ func _build_sidewalks() -> void:
 				xforms.append(Transform3D(Basis.from_scale(Vector3(sz.x, sh, sz.y)), Vector3(c.x, sh * 0.5, c.y)))
 	var unit := BoxMesh.new()
 	unit.size = Vector3.ONE
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.63, 0.62, 0.59)
-	mat.roughness = 0.95
+	if _sidewalk_material == null:
+		var sw_shader := Shader.new()
+		sw_shader.code = SIDEWALK_SHADER
+		_sidewalk_material = ShaderMaterial.new()
+		_sidewalk_material.shader = sw_shader
 	var none: Array[Color] = []
-	_add_multimesh(unit, xforms, none, false, mat)
+	_add_multimesh(unit, xforms, none, false, _sidewalk_material)
+
+	# бордюрный камень вдоль края дороги (сегментами, минуя пересечения)
+	var curb_xf: Array[Transform3D] = []
+	for r in road_rects:
+		var along_x := r.size.x > r.size.y
+		var length: float = r.size.x if along_x else r.size.y
+		var width: float = r.size.y if along_x else r.size.x
+		var c0 := r.get_center()
+		var blocked := _blocked_along(r)
+		var segs := _free_segments(length, blocked)
+		for sg in segs:
+			var s0: float = sg[0]
+			var s1: float = sg[1]
+			var elen := s1 - s0
+			if elen < 1.0:
+				continue
+			var emid := (s0 + s1) * 0.5
+			var eoff := width * 0.5 + 0.09
+			for side in [-1.0, 1.0]:
+				var sd: float = side
+				if along_x:
+					curb_xf.append(Transform3D(Basis.from_scale(Vector3(elen, 0.1, 0.18)), Vector3(c0.x + emid, 0.05, c0.y + sd * eoff)))
+				else:
+					curb_xf.append(Transform3D(Basis.from_scale(Vector3(0.18, 0.1, elen)), Vector3(c0.x + sd * eoff, 0.05, c0.y + emid)))
+	_add_multimesh(unit, curb_xf, none, false, _get_mat(Color(0.52, 0.51, 0.48), 0.9))
+
+	# тактильные полосы перед зебрами (жёлтые, на тротуаре с обеих сторон)
+	var tact_xf: Array[Transform3D] = []
+	for cw in _crosswalks:
+		var pos: Vector2 = cw["pos"]
+		var along_x: bool = cw["along_x"]
+		var w: float = cw["width"]
+		for side in [-1.0, 1.0]:
+			var sd: float = side
+			if along_x:
+				tact_xf.append(Transform3D(Basis.from_scale(Vector3(3.0, 0.02, 0.6)), Vector3(pos.x, 0.075, pos.y + sd * (w * 0.5 + 0.55))))
+			else:
+				tact_xf.append(Transform3D(Basis.from_scale(Vector3(0.6, 0.02, 3.0)), Vector3(pos.x + sd * (w * 0.5 + 0.55), 0.075, pos.y)))
+	_add_multimesh(unit, tact_xf, none, false, _get_mat(Color(0.85, 0.70, 0.20), 0.9))
 
 func _build_street_props() -> void:
 	var pole_xf: Array[Transform3D] = []
@@ -2418,6 +2998,23 @@ func _build_street_props() -> void:
 	var bin_xf: Array[Transform3D] = []
 	var bin_col: Array[Color] = []
 	var placed := {}
+	# новые виды объектов
+	var arm_xf: Array[Transform3D] = []
+	var sign_pole_xf: Array[Transform3D] = []
+	var stop_xf: Array[Transform3D] = []
+	var cross_xf: Array[Transform3D] = []
+	var cross_w_xf: Array[Transform3D] = []
+	var ring_xf: Array[Transform3D] = []
+	var disc_xf: Array[Transform3D] = []
+	var hyd_body_xf: Array[Transform3D] = []
+	var hyd_cap_xf: Array[Transform3D] = []
+	var mail_xf: Array[Transform3D] = []
+	var cont_body_xf: Array[Transform3D] = []
+	var cont_body_col: Array[Color] = []
+	var cont_lid_xf: Array[Transform3D] = []
+	var rack_xf: Array[Transform3D] = []
+	var rack_top_xf: Array[Transform3D] = []
+	var sign_i := 0
 
 	for r in road_rects:
 		var along_x := r.size.x > r.size.y
@@ -2434,17 +3031,28 @@ func _build_street_props() -> void:
 			var bs := Basis.looking_at(-out3, Vector3.UP)
 			for i in range(count):
 				var t := -length * 0.5 + lead + (float(i) + 0.5) * 7.0
-				var k := i % 8
+				var k := i % 10
 				var kind := ""
-				if k % 2 == 0:
-					kind = "tree"
-				elif k % 4 == 1:
-					kind = "lamp"
-				elif k == 3:
-					kind = "bench"
-				else:
-					kind = "bin"
-				var off := half_w + (2.8 if (kind == "bench" or kind == "bin") else 1.0)
+				match k:
+					0, 8:
+						kind = "tree"
+					1:
+						kind = "lamp"
+					2:
+						kind = "bench"
+					3:
+						kind = "bin"
+					4:
+						kind = "sign"
+					5:
+						kind = "hydrant"
+					6:
+						kind = "mailbox"
+					7:
+						kind = "container"
+					9:
+						kind = "bikerack"
+				var off := half_w + (2.8 if (kind == "bench" or kind == "bin" or kind == "container") else 1.0)
 				var p := c0 + along * t + normal * off
 				if absf(p.x) > 152.0 or absf(p.y) > 152.0:
 					continue
@@ -2460,6 +3068,9 @@ func _build_street_props() -> void:
 					"lamp":
 						pole_xf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, 2.5, p.y)))
 						head_xf.append(Transform3D(bs, Vector3(p.x - out3.x * 0.4, 5.05, p.y - out3.z * 0.4)))
+						# изогнутый кронштейн к голове
+						var ayaw := atan2(-out3.x, -out3.z)
+						arm_xf.append(Transform3D(Basis(Vector3.UP, ayaw) * Basis.from_scale(Vector3(0.09, 0.09, 0.95)), Vector3(p.x - out3.x * 0.47, 4.98, p.y - out3.z * 0.47)))
 					"bench":
 						var o := Vector3(p.x, 0.0, p.y)
 						seat_xf.append(Transform3D(bs, o + bs * Vector3(0, 0.45, 0)))
@@ -2469,6 +3080,39 @@ func _build_street_props() -> void:
 					"bin":
 						bin_xf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, 0.37, p.y)))
 						bin_col.append(Color(0.16, 0.38, 0.22) if rng.randf() < 0.6 else Color(0.25, 0.27, 0.3))
+					"sign":
+						var stype := sign_i % 3
+						sign_i += 1
+						sign_pole_xf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, 1.27, p.y)))
+						var d := Vector3(-out3.x, 0, -out3.z)
+						var syaw := atan2(d.x, d.z)
+						var face := Basis(Vector3.UP, syaw)
+						if stype == 0:
+							# СТОП: красный восьмиугольник
+							stop_xf.append(Transform3D(face * Basis(Vector3.RIGHT, PI * 0.5), Vector3(p.x, 2.5, p.y)))
+						elif stype == 1:
+							# пешеходный переход: синий щит с белым
+							cross_xf.append(Transform3D(face, Vector3(p.x, 2.5, p.y)))
+							cross_w_xf.append(Transform3D(face * Basis.from_scale(Vector3(0.3, 0.3, 0.03)), Vector3(p.x + d.x * 0.04, 2.5, p.y + d.z * 0.04)))
+						else:
+							# ограничение скорости: белый круг с красной каймой
+							var disc_basis := face * Basis(Vector3.RIGHT, PI * 0.5)
+							ring_xf.append(Transform3D(disc_basis * Basis.from_scale(Vector3(0.72, 0.05, 0.72)), Vector3(p.x, 2.5, p.y)))
+							disc_xf.append(Transform3D(disc_basis * Basis.from_scale(Vector3(0.6, 0.05, 0.6)), Vector3(p.x + d.x * 0.035, 2.5, p.y + d.z * 0.035)))
+					"hydrant":
+						hyd_body_xf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, 0.35, p.y)))
+						hyd_cap_xf.append(Transform3D(Basis.IDENTITY, Vector3(p.x, 0.68, p.y)))
+					"mailbox":
+						var myaw := atan2(-out3.x, -out3.z)
+						mail_xf.append(Transform3D(Basis(Vector3.UP, myaw) * Basis.from_scale(Vector3(0.55, 0.75, 0.4)), Vector3(p.x, 0.47, p.y)))
+					"container":
+						cont_body_xf.append(Transform3D(bs, Vector3(p.x, 0.52, p.y) + bs * Vector3(0, 0, 0)))
+						cont_body_col.append(Color(0.18, 0.35, 0.22) if rng.randf() < 0.6 else Color(0.25, 0.28, 0.33))
+						cont_lid_xf.append(Transform3D(bs, Vector3(p.x, 1.03, p.y)))
+					"bikerack":
+						for dx in [-0.5, 0.0, 0.5]:
+							rack_xf.append(Transform3D(bs, Vector3(p.x, 0.44, p.y) + bs * Vector3(dx, 0, 0)))
+						rack_top_xf.append(Transform3D(bs * Basis(Vector3.BACK, PI * 0.5) * Basis.from_scale(Vector3(0.07, 1.2, 0.07)), Vector3(p.x, 0.85, p.y)))
 
 	var none: Array[Color] = []
 
@@ -2510,24 +3154,98 @@ func _build_street_props() -> void:
 	bin.rings = 1
 	_add_multimesh(bin, bin_xf, bin_col, false)
 
+	# --- новые объекты ---
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.5
+	cyl.bottom_radius = 0.5
+	cyl.height = 1.0
+	cyl.radial_segments = 8
+	cyl.rings = 1
+	var vc := _get_vc_mat()
+
+	# кронштейны фонарей
+	_add_multimesh(unit, arm_xf, none, false, _get_mat(Color(0.2, 0.2, 0.22), 0.6, 0.3))
+	# дорожные знаки
+	_add_multimesh(cyl, sign_pole_xf, none, false, _get_mat(Color(0.55, 0.57, 0.60), 0.5, 0.5))
+	var oct := CylinderMesh.new()
+	oct.top_radius = 0.35
+	oct.bottom_radius = 0.35
+	oct.height = 0.05
+	oct.radial_segments = 8
+	oct.rings = 1
+	_add_multimesh(oct, stop_xf, none, false, _get_mat(Color(0.85, 0.12, 0.12), 0.5))
+	_add_multimesh(unit, cross_xf, none, false, _get_mat(Color(0.12, 0.30, 0.75), 0.5))
+	_add_multimesh(unit, cross_w_xf, none, false, _get_mat(Color(0.95, 0.95, 0.95), 0.5))
+	_add_multimesh(cyl, ring_xf, none, false, _get_mat(Color(0.85, 0.12, 0.12), 0.5))
+	_add_multimesh(cyl, disc_xf, none, false, _get_mat(Color(0.95, 0.95, 0.95), 0.5))
+	# гидранты
+	var hyd := CylinderMesh.new()
+	hyd.top_radius = 0.14
+	hyd.bottom_radius = 0.16
+	hyd.height = 0.55
+	hyd.radial_segments = 8
+	hyd.rings = 1
+	_add_multimesh(hyd, hyd_body_xf, none, false, _get_mat(Color(0.80, 0.15, 0.12), 0.6, 0.2))
+	var hydc := SphereMesh.new()
+	hydc.radius = 0.5
+	hydc.height = 1.0
+	hydc.radial_segments = 8
+	hydc.rings = 4
+	_add_multimesh(hydc, hyd_cap_xf, none, false, _get_mat(Color(0.85, 0.18, 0.14), 0.6, 0.2))
+	# почтовые ящики
+	_add_multimesh(unit, mail_xf, none, false, _get_mat(Color(0.15, 0.30, 0.65), 0.6, 0.2))
+	# мусорные контейнеры
+	_add_multimesh(unit, cont_body_xf, cont_body_col, true, vc)
+	_add_multimesh(unit, cont_lid_xf, none, false, _get_mat(Color(0.14, 0.15, 0.17), 0.7))
+	# велопарковки
+	var rack := CylinderMesh.new()
+	rack.top_radius = 0.035
+	rack.bottom_radius = 0.035
+	rack.height = 0.75
+	rack.radial_segments = 6
+	rack.rings = 1
+	_add_multimesh(rack, rack_xf, none, false, _get_mat(Color(0.6, 0.62, 0.65), 0.4, 0.6))
+	_add_multimesh(rack, rack_top_xf, none, false, _get_mat(Color(0.6, 0.62, 0.65), 0.4, 0.6))
+
 func _add_tree(p: Vector2) -> void:
 	var s := rng.randf_range(0.85, 1.4)
 	var b := Basis(Vector3.UP, rng.randf() * TAU)
 	var trunk_c := Color(0.36, 0.25, 0.15).lerp(Color(0.24, 0.16, 0.1), rng.randf())
 	_trunk_xf.append(Transform3D(b * Basis.from_scale(Vector3(s, s, s)), Vector3(p.x, 1.1 * s, p.y)))
 	_trunk_col.append(trunk_c)
-	if rng.randf() < 0.62:
-		# Лиственное дерево: шар листвы
+	var roll := rng.randf()
+	if roll < 0.42:
+		# Лиственное дерево: один шар листвы
 		var g := Color.from_hsv(rng.randf_range(0.22, 0.36), rng.randf_range(0.5, 0.75), rng.randf_range(0.38, 0.62))
 		_ball_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.7 * s, 1.5 * s, 1.7 * s)), Vector3(p.x, 3.0 * s, p.y)))
 		_ball_col.append(g)
-	else:
+	elif roll < 0.68:
 		# Ёлка: два конуса
 		var g2 := Color.from_hsv(rng.randf_range(0.30, 0.37), rng.randf_range(0.6, 0.8), rng.randf_range(0.28, 0.45))
 		_cone_xf.append(Transform3D(b * Basis.from_scale(Vector3(s, s, s)), Vector3(p.x, 3.2 * s, p.y)))
 		_cone_col.append(g2)
 		_cone_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.7 * s, 0.7 * s, 0.7 * s)), Vector3(p.x, 4.7 * s, p.y)))
 		_cone_col.append(g2.lightened(0.08))
+	elif roll < 0.88:
+		# Крупное лиственное: три шара листвы
+		var g3 := Color.from_hsv(rng.randf_range(0.20, 0.34), rng.randf_range(0.45, 0.7), rng.randf_range(0.34, 0.58))
+		_ball_xf.append(Transform3D(b * Basis.from_scale(Vector3(2.1 * s, 1.8 * s, 2.1 * s)), Vector3(p.x, 3.4 * s, p.y)))
+		_ball_col.append(g3)
+		_ball_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.3 * s, 1.2 * s, 1.3 * s)), Vector3(p.x + 1.1 * s, 2.6 * s, p.y + 0.5 * s)))
+		_ball_col.append(g3.lightened(0.06))
+		_ball_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.1 * s, 1.0 * s, 1.1 * s)), Vector3(p.x - 0.9 * s, 2.9 * s, p.y - 0.7 * s)))
+		_ball_col.append(g3.darkened(0.05))
+	else:
+		# Высокая сосна: три узких конуса
+		var g4 := Color.from_hsv(rng.randf_range(0.28, 0.35), rng.randf_range(0.55, 0.75), rng.randf_range(0.24, 0.4))
+		_cone_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.15 * s, 1.2 * s, 1.15 * s)), Vector3(p.x, 3.4 * s, p.y)))
+		_cone_col.append(g4)
+		_cone_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.85 * s, 1.0 * s, 0.85 * s)), Vector3(p.x, 4.8 * s, p.y)))
+		_cone_col.append(g4.lightened(0.05))
+		_cone_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.55 * s, 0.8 * s, 0.55 * s)), Vector3(p.x, 6.0 * s, p.y)))
+		_cone_col.append(g4.lightened(0.1))
 	_tree_points.append(p)
 
 func _scatter_trees() -> void:
@@ -2578,3 +3296,158 @@ func _finalize_vegetation() -> void:
 		cs.shape = shape
 		cs.position = Vector3(p.x, 1.5, p.y)
 		body.add_child(cs)
+
+# ------------------------------------------------------------------
+#  Финализация: остановки, конусы, кусты/клумбы/изгороди, сброс
+#  накопленных деталей в MultiMesh
+# ------------------------------------------------------------------
+func _add_bus_stops() -> void:
+	# три остановки у главных дорог (стойки, крыша, задняя стенка, скамейка)
+	var shelters := [
+		{"pos": Vector3(10.7, 0, 45), "f": Vector2(-1, 0)},
+		{"pos": Vector3(-45, 0, 10.7), "f": Vector2(0, -1)},
+		{"pos": Vector3(-61.3, 0, -40), "f": Vector2(-1, 0)},
+	]
+	for s in shelters:
+		var pos: Vector3 = s["pos"]
+		var f: Vector2 = s["f"]
+		var yaw := atan2(-f.x, -f.y)
+		var b := Basis(Vector3.UP, yaw)
+		var base := pos + Vector3(0, 0.07, 0)
+		for lx in [-1.2, 1.2]:
+			for lz in [-0.6, 0.6]:
+				_d_rail_xf.append(Transform3D(b * Basis.from_scale(Vector3(0.08, 2.3, 0.08)), base + b * Vector3(lx, 1.15, lz)))
+		_d_metal_xf.append(Transform3D(b * Basis.from_scale(Vector3(2.7, 0.12, 1.5)), base + b * Vector3(0, 2.4, 0)))
+		_d_sign_xf.append(Transform3D(b * Basis.from_scale(Vector3(2.6, 1.7, 0.06)), base + b * Vector3(0, 1.15, 0.68)))
+		_d_sign_col.append(Color(0.72, 0.84, 0.92))
+		_d_conc_xf.append(Transform3D(b * Basis.from_scale(Vector3(1.9, 0.08, 0.4)), base + b * Vector3(0, 0.5, 0.35)))
+
+	# дорожные конусы у обочин
+	for r in road_rects:
+		var along_x := r.size.x > r.size.y
+		var length: float = r.size.x if along_x else r.size.y
+		var width: float = r.size.y if along_x else r.size.x
+		var c0 := r.get_center()
+		var segs := _free_segments(length, _blocked_along(r))
+		for seg in segs:
+			var s0: float = seg[0]
+			var s1: float = seg[1]
+			if s1 - s0 < 10.0 or rng.randf() < 0.5:
+				continue
+			var n := rng.randi_range(1, 3)
+			var sd: float = -1.0 if rng.randf() < 0.5 else 1.0
+			var base_t := rng.randf_range(s0 + 2.0, maxf(s0 + 2.1, s1 - 6.0))
+			for i in range(n):
+				var tt := base_t + float(i) * 1.1
+				if tt > s1 - 1.0:
+					break
+				var p: Vector3
+				if along_x:
+					p = Vector3(c0.x + tt, 0.3, c0.y + sd * (width * 0.5 - 0.7))
+				else:
+					p = Vector3(c0.x + sd * (width * 0.5 - 0.7), 0.3, c0.y + tt)
+				_d_cone_xf.append(Transform3D(Basis.from_scale(Vector3(0.4, 0.6, 0.4)), p))
+
+func _finalize_building_details() -> void:
+	# --- живые изгороди, кусты и клумбы у домов ---
+	for r in building_rects:
+		var center := r.get_center()
+		var fd := _facing_dir(center)
+		# привязываем направление к осям (фасады-то осевые)
+		var fa := Vector2(signf(fd.x), 0.0) if absf(fd.x) > absf(fd.y) else Vector2(0.0, signf(fd.y))
+		var ax_x := absf(fa.x) > 0.5
+		var w := r.size.x
+		var d := r.size.y
+		var edge := Vector2(center.x + fa.x * w * 0.5, center.y + fa.y * d * 0.5)
+		var across_dim: float = d if ax_x else w   # длина фасада поперёк нормали
+
+		# изгородь
+		if rng.randf() < 0.4:
+			var hl := across_dim * rng.randf_range(0.5, 0.75)
+			var jitter := rng.randf_range(-(across_dim - hl) * 0.4, (across_dim - hl) * 0.4)
+			if ax_x:
+				_d_hedge_xf.append(Transform3D(Basis.from_scale(Vector3(0.5, 0.9, hl)), Vector3(edge.x + fa.x * 0.35, 0.45, edge.y + jitter)))
+			else:
+				_d_hedge_xf.append(Transform3D(Basis.from_scale(Vector3(hl, 0.9, 0.5)), Vector3(edge.x + jitter, 0.45, edge.y + fa.y * 0.35)))
+
+		# клумба с цветами
+		if rng.randf() < 0.35:
+			var bl := across_dim * rng.randf_range(0.35, 0.55)
+			var bj := rng.randf_range(-(across_dim - bl) * 0.35, (across_dim - bl) * 0.35)
+			var bpos: Vector3
+			var bsize: Vector3
+			if ax_x:
+				bpos = Vector3(edge.x + fa.x * 0.6, 0.13, edge.y + bj)
+				bsize = Vector3(0.8, 0.26, bl)
+			else:
+				bpos = Vector3(edge.x + bj, 0.13, edge.y + fa.y * 0.6)
+				bsize = Vector3(bl, 0.26, 0.8)
+			_d_bed_xf.append(Transform3D(Basis.from_scale(bsize), bpos))
+			var n_f := int(bl * 2.0) + 3
+			for i in range(n_f):
+				var ft := rng.randf_range(-bl * 0.45, bl * 0.45)
+				var fp: Vector3
+				if ax_x:
+					fp = Vector3(bpos.x + rng.randf_range(-0.25, 0.25), 0.34, bpos.z + ft)
+				else:
+					fp = Vector3(bpos.x + ft, 0.34, bpos.z + rng.randf_range(-0.25, 0.25))
+				_d_flower_xf.append(Transform3D(Basis.from_scale(Vector3(0.16, 0.16, 0.16)), fp))
+				_d_flower_col.append(Color.from_hsv(rng.randf_range(0.0, 1.0), rng.randf_range(0.6, 0.9), rng.randf_range(0.7, 1.0)))
+
+		# кусты у фасада
+		var n_b := rng.randi_range(1, 3)
+		for i in range(n_b):
+			var bt := rng.randf_range(-across_dim * 0.4, across_dim * 0.4)
+			var bp: Vector3
+			if ax_x:
+				bp = Vector3(edge.x + fa.x * rng.randf_range(0.45, 1.1), 0.3, edge.y + bt)
+			else:
+				bp = Vector3(edge.x + bt, 0.3, edge.y + fa.y * rng.randf_range(0.45, 1.1))
+			var bs := rng.randf_range(0.5, 0.9)
+			_d_bush_xf.append(Transform3D(Basis.from_scale(Vector3(bs, bs * 0.8, bs)), bp))
+			_d_bush_col.append(Color.from_hsv(rng.randf_range(0.24, 0.36), rng.randf_range(0.5, 0.75), rng.randf_range(0.3, 0.55)))
+
+	# --- сброс всего накопленного в MultiMesh ---
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.5
+	cyl.bottom_radius = 0.5
+	cyl.height = 1.0
+	cyl.radial_segments = 8
+	cyl.rings = 1
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	sphere.radial_segments = 8
+	sphere.rings = 4
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 0.5
+	cone.height = 1.0
+	cone.radial_segments = 8
+	cone.rings = 1
+	var none: Array[Color] = []
+	var vc := _get_vc_mat()
+
+	# фасады и крыши
+	_add_multimesh(unit, _d_metal_xf, none, false, _get_mat(Color(0.74, 0.75, 0.77), 0.6, 0.25))
+	_add_multimesh(unit, _d_conc_xf, none, false, _get_mat(Color(0.72, 0.71, 0.68), 0.9))
+	_add_multimesh(unit, _d_rail_xf, none, false, _get_mat(Color(0.22, 0.23, 0.25), 0.5, 0.5))
+	_add_multimesh(cyl, _d_pipe_xf, none, false, _get_mat(Color(0.35, 0.36, 0.38), 0.6, 0.4))
+	_add_multimesh(unit, _d_dark_xf, none, false, _get_mat(Color(0.32, 0.28, 0.26), 0.9))
+	_add_multimesh(cyl, _d_dish_xf, none, false, _get_mat(Color(0.88, 0.88, 0.86), 0.5))
+	_add_multimesh(unit, _d_path_xf, none, false, _get_mat(Color(0.52, 0.47, 0.38), 1.0))
+	_add_multimesh(unit, _d_door_xf, _d_door_col, false, vc)
+	_add_multimesh(unit, _d_sign_xf, _d_sign_col, false, vc)
+
+	# озеленение
+	_add_multimesh(unit, _d_hedge_xf, none, false, _get_mat(Color(0.16, 0.34, 0.14), 1.0))
+	_add_multimesh(unit, _d_bed_xf, none, false, _get_mat(Color(0.30, 0.22, 0.14), 1.0))
+	_add_multimesh(sphere, _d_bush_xf, _d_bush_col, true, vc)
+	_add_multimesh(sphere, _d_flower_xf, _d_flower_col, false, vc)
+
+	# дорога
+	_add_multimesh(cone, _d_cone_xf, none, false, _get_mat(Color(0.95, 0.45, 0.08), 0.7))
+	_add_multimesh(cyl, _d_manhole_xf, none, false, _get_mat(Color(0.28, 0.28, 0.30), 0.6, 0.5))
+	_add_multimesh(cyl, _d_stain_xf, _d_stain_col, false, _get_vc_mat(0.35))
