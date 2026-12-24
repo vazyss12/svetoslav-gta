@@ -1,0 +1,94 @@
+[gd_scene load_steps=3 format=3]
+
+[node name="GameRoot" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = "stop"
+
+[node name="BG" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.02, 0.02, 0.05, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="GameContent" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(560, 320)
+layout_mode = 2
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Title" type="Label" parent="Center/GameContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 48
+theme_override_font_sizes/font_weight = 700
+letter_spacing = 4
+text_transform = "uppercase"
+text = "SVETOSLAVGTA"
+horizontal_alignment = 1
+modulate = Color(1, 1, 1, 1)
+
+[node name="SubTitle" type="Label" parent="Center/GameContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+letter_spacing = 6
+text_transform = "uppercase"
+text = "SESSION INITIALIZED"
+horizontal_alignment = 1
+modulate = Color(100/255, 200/255, 255/255, 1)
+
+[node name="Divider" type="HSeparator" parent="Center/GameContent"]
+layout_mode = 2
+custom_minimum_size = Vector2(360, 1)
+modulate = Color(124/255, 92/255, 255/255, 0.5)
+
+[node name="Info" type="Label" parent="Center/GameContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "Добро пожаловать в SvetoslavGTA\nВыберите режим игры ниже"
+horizontal_alignment = 1
+modulate = Color(170/255, 170/255, 200/255, 1)
+
+[node name="GameModes" type="HBoxContainer" parent="Center/GameContent"]
+layout_mode = 2
+theme_override_constants/separation = 30
+
+[node name="ModeSelect" type="Button" parent="Center/GameContent/GameModes"]
+layout_mode = 2
+custom_minimum_size = Vector2(240, 60)
+text = "Аркада-режим"
+theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_weight = 600
+letter_spacing = 2
+
+[node name="ModeSelect2" type="Button" parent="Center/GameContent/GameModes"]
+layout_mode = 2
+custom_minimum_size = Vector2(240, 60)
+text = "Свободный Fahrt"
+theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_weight = 600
+letter_spacing = 2
+
+[node name="Credits" type="Label" parent="Center/GameContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+color = Color(150/255, 154/255, 192/255, 1)
+horizontal_alignment = 1
+text = "SvetoslavGTA Demo • Godot Engine v1.0"

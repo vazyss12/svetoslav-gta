@@ -1,0 +1,20 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Сборки и артефacts
+/build/
+*.pck
+*.apk
+*.aab
+
+# Бэкапы и временные файлы
+*.bak
+*.tmp
+_tmp_patch.py
+*.pyc
+
+# Mono
+.mono/
+data_*/
+mono_crash.*.json

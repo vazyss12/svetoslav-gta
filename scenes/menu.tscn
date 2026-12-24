@@ -1,0 +1,136 @@
+[gd_scene load_steps=3 format=3]
+
+[node name="Menu" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = "stop"
+
+[node name="BG" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.02, 0.02, 0.05, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="GlassPanel" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(520, 560)
+layout_mode = 2
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="Center/GlassPanel"]
+layout_mode = 2
+theme_override_constants/separation = 30
+
+[node name="TopSpacer" type="Label" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+custom_minimum_size = Vector2(1, 50)
+
+[node name="Logo" type="Label" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 48
+theme_override_font_sizes/font_weight = 800
+letter_spacing = 4
+text_transform = "uppercase"
+text = "SVETOSLAVGTA"
+horizontal_alignment = 1
+modulate = Color(1, 1, 1, 1)
+
+[node name="SubLogo" type="Label" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+letter_spacing = 6
+text_transform = "uppercase"
+text = "ENTER THE GRID"
+horizontal_alignment = 1
+modulate = Color(0.6, 0.7, 0.8, 1)
+
+[node name="Divider" type="HSeparator" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+custom_minimum_size = Vector2(320, 1)
+modulate = Color(124/255, 92/255, 255/255, 0.4)
+
+[node name="InputArea" type="HBoxContainer" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="NameLabel" type="Label" parent="Center/GlassPanel/VBox/InputArea"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Имя игрока:"
+horizontal_alignment = 1
+modulate = Color(170/255, 170/255, 200/255, 1)
+
+[node name="NameEdit" type="LineEdit" parent="Center/GlassPanel/VBox/InputArea"]
+layout_mode = 2
+custom_minimum_size = Vector2(240, 44)
+theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_color = Color(220/255, 220/255, 240/255, 1)
+
+[node name="PlayButton" type="Button" parent="Center/GlassPanel/VBox/InputArea"]
+layout_mode = 2
+custom_minimum_size = Vector2(140, 44)
+text = "Play"
+theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_color = Color(1, 1, 1, 1)
+
+[node name="MainButtons" type="HBoxContainer" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 25
+
+[node name="BtnNewGame" type="Button" parent="Center/GlassPanel/VBox/MainButtons"]
+layout_mode = 2
+custom_minimum_size = Vector2(220, 56)
+text = "Новая игра"
+theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_weight = 600
+letter_spacing = 2
+
+[node name="BtnContinue" type="Button" parent="Center/GlassPanel/VBox/MainButtons"]
+layout_mode = 2
+custom_minimum_size = Vector2(220, 56)
+text = "Продолжить"
+theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_weight = 600
+letter_spacing = 2
+
+[node name="BtnCredits" type="Button" parent="Center/GlassPanel/VBox/MainButtons"]
+layout_mode = 2
+custom_minimum_size = Vector2(220, 56)
+text = "Авторы"
+theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_weight = 600
+letter_spacing = 2
+
+[node name="FooterLine" type="HSeparator" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+custom_minimum_size = Vector2(320, 1)
+modulate = Color(124/255, 92/255, 255/255, 0.3)
+
+[node name="Footer" type="Label" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+color = Color(150/255, 154/255, 192/255, 1)
+horizontal_alignment = 1
+text = "SvetoslavGTA Demo • Godot Engine v1.0"
+
+[node name="BottomSpacer" type="Label" parent="Center/GlassPanel/VBox"]
+layout_mode = 2
+custom_minimum_size = Vector2(1, 30)

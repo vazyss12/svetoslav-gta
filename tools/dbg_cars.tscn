@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://dbgcarstest0"]
+
+[ext_resource type="Script" path="res://tools/dbg_cars.gd" id="1"]
+
+[node name="DbgCars" type="Node"]
+script = ExtResource("1")
