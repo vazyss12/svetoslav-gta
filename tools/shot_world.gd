@@ -60,6 +60,24 @@ func _ready() -> void:
 	img2.save_png(OUT_DIR + "/traffic.png")
 	print("SAVED ", OUT_DIR + "/traffic.png")
 
+	# контролы для телефона: джойстик пешком и в машине
+	var mc: Node = world.get_node_or_null("MobileControls")
+	if mc != null:
+		cam.global_position = Vector3(4.0, 2.0, 46.0)
+		cam.look_at(Vector3(0.0, 3.0, 0.0))
+		mc.call("set_on_foot", true)
+		mc.visible = true
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var img3 := get_viewport().get_texture().get_image()
+		img3.save_png(OUT_DIR + "/controls_walk.png")
+		print("SAVED ", OUT_DIR + "/controls_walk.png")
+		mc.call("set_on_foot", false)
+		await get_tree().process_frame
+		var img4 := get_viewport().get_texture().get_image()
+		img4.save_png(OUT_DIR + "/controls_car.png")
+		print("SAVED ", OUT_DIR + "/controls_car.png")
+
 	get_tree().quit()
 
 # Камера на дороге перед n-м по близости к центру домом, смотрит на фасад

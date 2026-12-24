@@ -133,30 +133,6 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Left" type="Button" parent="MobileControls/Controls" unique_id=2134921057]
-layout_mode = 1
-anchors_preset = 2
-anchor_top = 1.0
-anchor_bottom = 1.0
-offset_left = 40.0
-offset_top = -180.0
-offset_right = 160.0
-offset_bottom = -90.0
-grow_vertical = 0
-text = "◀"
-
-[node name="Right" type="Button" parent="MobileControls/Controls" unique_id=1189715000]
-layout_mode = 1
-anchors_preset = 2
-anchor_top = 1.0
-anchor_bottom = 1.0
-offset_left = 180.0
-offset_top = -180.0
-offset_right = 300.0
-offset_bottom = -90.0
-grow_vertical = 0
-text = "▶"
-
 [node name="Down" type="Button" parent="MobileControls/Controls" unique_id=1337642832]
 layout_mode = 1
 anchors_preset = 3
