@@ -47,6 +47,19 @@ func _ready() -> void:
 		img.save_png(path)
 		print("SAVED ", path)
 
+	# через 6 секунд машины трафика проедут ~40 м — снимаем, где они оказались
+	await get_tree().create_timer(6.0).timeout
+	_hide_ui(get_tree().root)
+	cam.global_position = Vector3(40.0, 34.0, 55.0)
+	cam.look_at(Vector3(0.0, 0.0, 0.0))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_hide_ui(get_tree().root)
+	await get_tree().process_frame
+	var img2 := get_viewport().get_texture().get_image()
+	img2.save_png(OUT_DIR + "/traffic.png")
+	print("SAVED ", OUT_DIR + "/traffic.png")
+
 	get_tree().quit()
 
 # Камера на дороге перед n-м по близости к центру домом, смотрит на фасад

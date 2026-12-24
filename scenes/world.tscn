@@ -200,12 +200,12 @@ mesh = SubResource("MarkerMesh_vis")
 [node name="CityPoints" type="Node3D" parent="." unique_id=2006263342]
 
 [node name="Road_Main_NS" type="MeshInstance3D" parent="CityPoints" unique_id=1518837633]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -50.174915, 0.02, -14.942984)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, 0)
 material_override = SubResource("MarkerMat_vis")
 mesh = SubResource("MarkerMesh_vis")
 
 [node name="Road_Main_EW" type="MeshInstance3D" parent="CityPoints" unique_id=1967361016]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.980278, 0.02, -2.8086367)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, 0)
 material_override = SubResource("MarkerMat_vis")
 mesh = SubResource("MarkerMesh_vis")
 

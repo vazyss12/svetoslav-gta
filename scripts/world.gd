@@ -103,6 +103,7 @@ var _d_stain_col: Array[Color] = []
 
 var _crosswalks: Array[Dictionary] = []     # зебры (для тактильных полос)
 var _parking_bays: Array[Dictionary] = []   # парковочные места
+var _keep_out: Array[Rect2] = []            # зоны, куда нельзя ставить дома
 var _asphalt_mat: StandardMaterial3D
 var _sidewalk_material: ShaderMaterial
 
@@ -1655,6 +1656,7 @@ func _city_pos(marker_name: String, fallback: Vector3) -> Vector3:
 	return fallback
 
 func _build_city() -> void:
+	_build_keep_out()
 	# Roads (positions editable via CityPoints markers)
 	var road_defs: Array[Dictionary] = [
 		{"name":"Road_Main_NS","pos":Vector3(0,0.02,0),"size":Vector3(18,0.2,260)},
@@ -1725,7 +1727,12 @@ func _build_city() -> void:
 		var lpos: Vector3 = lm["pos"]
 		var lsize: Vector3 = lm["size"]
 		var lcolor: Color = lm["color"]
-		_make_building(_city_pos(lname, lpos), lsize, lcolor)
+		var lbase := _city_pos(lname, lpos)
+		var lspot = _free_spot(Vector2(lbase.x, lbase.z), Vector2(lsize.x, lsize.z))
+		if lspot == null:
+			continue
+		var lsp: Vector2 = lspot
+		_make_building(Vector3(lsp.x, 0, lsp.y), lsize, lcolor)
 
 	# Lamps (simple)
 	var lamp_defs: Array[Dictionary] = [
@@ -1776,7 +1783,57 @@ func _place_building_block(center: Vector3, count_x: int, count_z: int, spacing:
 			]
 			var color: Color = palette[rng.randi() % palette.size()]
 			color = color.lerp(Color(rng.randf(), rng.randf(), rng.randf()), 0.12)
-			_make_building(pos, Vector3(w, h, d), color)
+			# дом не должен вставать на дорогу (форки проходят сквозь кварталы)
+			var spot = _free_spot(Vector2(pos.x, pos.z), Vector2(w, d))
+			if spot == null:
+				continue
+			var sp: Vector2 = spot
+			_make_building(Vector3(sp.x, 0, sp.y), Vector3(w, h, d), color)
+
+# Свободна ли клетка: не пересекается с дорогой, соседним домом и зонами защиты
+func _spot_ok(rect: Rect2) -> bool:
+	var rr := rect.grow(1.0)
+	for r in road_rects:
+		if rr.intersects(r):
+			return false
+	for b in building_rects:
+		if rr.intersects(b):
+			return false
+	for k in _keep_out:
+		if rect.intersects(k):
+			return false
+	return true
+
+# Заранее резервируем места под магазин, сервис, заправку и площадки,
+# чтобы расставленные дома не наезжали на них.
+func _build_keep_out() -> void:
+	if not _keep_out.is_empty():
+		return
+	for n in ["ShopPoint", "ServicePoint", "GasPoint"]:
+		var mk := get_node_or_null(n) as Node3D
+		if mk:
+			_keep_out.append(Rect2(mk.global_position.x - 8.0, mk.global_position.z - 8.0, 16.0, 16.0))
+	# площадки (Plaza_Center 24×24, остальные 20×20)
+	_keep_out.append(Rect2(-11.5, -11.5, 23.0, 23.0))
+	for c in [Vector2(-70, 0), Vector2(70, 0), Vector2(0, -70), Vector2(0, 70)]:
+		_keep_out.append(Rect2(c.x - 9.5, c.y - 9.5, 19.0, 19.0))
+
+# Ближайшая свободная точка вокруг заданной (спиралью с шагом 2 м), иначе null
+func _free_spot(center: Vector2, size: Vector2) -> Variant:
+	for step in range(0, 25):
+		var radius := float(step) * 2.0
+		var cands: Array[Vector2] = [center]
+		if step > 0:
+			for k in range(16):
+				var ang := TAU * float(k) / 16.0
+				cands.append(center + Vector2(cos(ang), sin(ang)) * radius)
+		for c in cands:
+			if absf(c.x) > 146.0 or absf(c.y) > 146.0:
+				continue
+			var rect := Rect2(c - size * 0.5, size)
+			if _spot_ok(rect):
+				return c
+	return null
 
 func _make_road(pos: Vector3, size: Vector3) -> void:
 	# Делаем дорогу плоской и с коллизией, чтобы машина не "проваливалась" в визуал
@@ -2695,13 +2752,51 @@ func _add_parked_cars() -> void:
 	wheel.rings = 1
 	_add_multimesh(wheel, wheel_xf, none, false, _get_mat(Color(0.08, 0.08, 0.09), 0.8))
 
-func _spawn_traffic_cars() -> void:
-	var routes = [
-		{"a": Vector3(-4, 0.35, -110), "b": Vector3(-4, 0.35, 110), "color": Color(0.85, 0.2, 0.2)},
-		{"a": Vector3(4, 0.35, 110), "b": Vector3(4, 0.35, -110), "color": Color(0.2, 0.45, 0.9)},
-		{"a": Vector3(-110, 0.35, 4), "b": Vector3(110, 0.35, 4), "color": Color(0.95, 0.85, 0.2)},
-		{"a": Vector3(110, 0.35, -4), "b": Vector3(-110, 0.35, -4), "color": Color(0.2, 0.8, 0.45)},
+# Маршруты трафика считаются по фактическим дорогам (road_rects), а не по
+# фиксированным координатам: машины едут в правой полосе вдоль оси дороги
+# и не съезжают на траву, даже если перенести маркер дороги в редакторе.
+func _traffic_routes() -> Array:
+	var colors := [
+		Color(0.85, 0.2, 0.2), Color(0.2, 0.45, 0.9), Color(0.95, 0.85, 0.2),
+		Color(0.2, 0.8, 0.45), Color(0.9, 0.9, 0.92), Color(0.72, 0.3, 0.55),
+		Color(0.2, 0.65, 0.7), Color(0.9, 0.5, 0.15),
 	]
+	var rlist: Array = []
+	for r in road_rects:
+		rlist.append(r)
+	# от длинных дорог к коротким
+	rlist.sort_custom(func(a, b): return maxf(a.size.x, a.size.y) > maxf(b.size.x, b.size.y))
+
+	var routes: Array = []
+	var ci := 0
+	for item in rlist:
+		var r: Rect2 = item
+		var length: float = maxf(r.size.x, r.size.y)
+		if length < 140.0:
+			continue
+		var along_x: bool = r.size.x > r.size.y
+		var c0: Vector2 = r.get_center()
+		var width: float = r.size.y if along_x else r.size.x
+		var d: Vector2 = Vector2(1, 0) if along_x else Vector2(0, 1)
+		var right: Vector2 = Vector2(-d.y, d.x)   # правая сторона от направления движения
+		var half: float = length * 0.5 - 8.0
+		if half < 20.0:
+			continue
+		for sgn in [-1.0, 1.0]:
+			var sg: float = sgn
+			var lane: Vector2 = right * (width * 0.25 * sg)
+			var a: Vector2 = c0 - d * (half * sg) + lane
+			var b: Vector2 = c0 + d * (half * sg) + lane
+			routes.append({
+				"a": Vector3(a.x, 0.18, a.y),
+				"b": Vector3(b.x, 0.18, b.y),
+				"color": colors[ci % colors.size()],
+			})
+			ci += 1
+	return routes
+
+func _spawn_traffic_cars() -> void:
+	var routes = _traffic_routes()
 	for i in range(routes.size()):
 		var r = routes[i]
 		var node := Node3D.new()
